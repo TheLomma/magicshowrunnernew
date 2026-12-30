@@ -1,6 +1,6 @@
 import { useState, useRef, useEffect } from "react";
 
-const VERSION = "2.2.0";
+const VERSION = "9.3";
 
 const uid = () => Math.random().toString(36).slice(2, 9);
 
@@ -179,25 +179,40 @@ const demoWav = (name, kind) => {
 
 export default function App() {
   const [view, setView] = useState("show");
-  const [cues, setCues] = useState([]);
+  const [cues, setCues] = useState(() => {
+    try {
+      const saved = localStorage.getItem("showcue-cues");
+      if (saved) return JSON.parse(saved).map((c) => ({ ...c, url: null }));
+    } catch (e) {}
+    return [];
+  });
   const [activeId, setActiveId] = useState(null);
   const [pausedId, setPausedId] = useState(null);
   const [lastId, setLastId] = useState(null);
   const [selectedId, setSelectedId] = useState(null);
-  const [masterVol, setMasterVol] = useState(0.8);
+  const [masterVol, setMasterVol] = useState(() => {
+    try { return parseFloat(localStorage.getItem("showcue-masterVol")) || 0.8; } catch { return 0.8; }
+  });
   const [elapsed, setElapsed] = useState(0);
   const [progress, setProgress] = useState(0);
   const [scrub, setScrub] = useState(null);
   const [status, setStatus] = useState("Bereit. Lade Musik hoch, nutze den Demo-Modus oder füge YouTube-Links hinzu.");
   const [ytUrl, setYtUrl] = useState("");
-  const [keymap, setKeymap] = useState(DEFAULT_KEYMAP);
+  const [keymap, setKeymap] = useState(() => {
+    try { return JSON.parse(localStorage.getItem("showcue-keymap")) || DEFAULT_KEYMAP; } catch { return DEFAULT_KEYMAP; }
+  });
   const [learning, setLearning] = useState(null);
   const [timer, setTimer] = useState({ total: 600, left: 600, running: false, done: false });
   const [duck, setDuck] = useState(false);
   const [flashKey, setFlashKey] = useState(0);
-  const [settings, setSettings] = useState(DEFAULT_SETTINGS);
+  const [settings, setSettings] = useState(() => {
+    try { return { ...DEFAULT_SETTINGS, ...JSON.parse(localStorage.getItem("showcue-settings") || "{}") }; } catch { return DEFAULT_SETTINGS; }
+  });
   const [devices, setDevices] = useState([]);
   const [previewId, setPreviewId] = useState(null);
+  const [searchQuery, setSearchQuery] = useState("");
+  const [undoStack, setUndoStack] = useState([]);
+  const [redoStack, setRedoStack] = useState([]);
 
   const ctxRef = useRef(null);
   const masterRef = useRef(null);
@@ -222,6 +237,49 @@ export default function App() {
   learningRef.current = learning;
   playingRef.current = activeId;
 
+  // ---------- Persistenz ----------
+  useEffect(() => {
+    try {
+      const toSave = cues.map(({ url, ...rest }) => rest);
+      localStorage.setItem("showcue-cues", JSON.stringify(toSave));
+    } catch (e) {}
+  }, [cues]);
+
+  useEffect(() => {
+    try { localStorage.setItem("showcue-settings", JSON.stringify(settings)); } catch (e) {}
+  }, [settings]);
+
+  useEffect(() => {
+    try { localStorage.setItem("showcue-keymap", JSON.stringify(keymap)); } catch (e) {}
+  }, [keymap]);
+
+  useEffect(() => {
+    try { localStorage.setItem("showcue-masterVol", String(masterVol)); } catch (e) {}
+  }, [masterVol]);
+
+  const pushUndo = (prevCues) => {
+    setUndoStack((s) => [...s.slice(-19), prevCues]);
+    setRedoStack([]);
+  };
+
+  const undo = () => {
+    if (!undoStack.length) return;
+    const prev = undoStack[undoStack.length - 1];
+    setRedoStack((s) => [...s, cues]);
+    setUndoStack((s) => s.slice(0, -1));
+    setCues(prev);
+    setStatus("Rückgängig.");
+  };
+
+  const redo = () => {
+    if (!redoStack.length) return;
+    const next = redoStack[redoStack.length - 1];
+    setUndoStack((s) => [...s, cues]);
+    setRedoStack((s) => s.slice(0, -1));
+    setCues(next);
+    setStatus("Wiederherstellen.");
+  };
+
   const nextIdx = cues.findIndex((c) => c.id === lastId);
   const nextCue = cues[nextIdx + 1] ?? (nextIdx === -1 ? cues[0] : undefined);
   const selCue = cues.find((c) => c.id === selectedId) ?? nextCue;
@@ -230,7 +288,13 @@ export default function App() {
   const totalRuntime = cues.reduce((sum, c) => sum + (c.duration || 0), 0);
   const targetSec = settings.targetMin * 60;
   const diffSec = totalRuntime - targetSec;
-  const markCue = shownCue || selCue;
+  const filteredCues = searchQuery
+    ? cues.filter((c) =>
+        (c.title || "").toLowerCase().includes(searchQuery.toLowerCase()) ||
+        (c.section || "").toLowerCase().includes(searchQuery.toLowerCase()) ||
+        (c.note || "").toLowerCase().includes(searchQuery.toLowerCase())
+      )
+    : cues;
 
   // ---------- Audio engine ----------
   const getCtx = () => {
@@ -419,7 +483,8 @@ export default function App() {
     }
     const yp = ytRef.current[cue.id];
     if (!yp) return;
-    if (!resume) yp.seekTo(0, true);
+    const start = Number(cue.startTime) || 0;
+    if (!resume) yp.seekTo(start, true);
     yp.setVolume(0);
     yp.playVideo();
     rampYT(cue.id, levelOf(cue), cue.fadeIn);
@@ -506,11 +571,15 @@ export default function App() {
   const checkCross = (aid, ct, d) => {
     const c = cuesRef.current.find((x) => x.id === aid);
     if (!c || c.endMode !== "cross" || c.loop || !d || crossDoneRef.current[aid]) return;
-    if (d - ct > Math.max(0.5, c.fadeOut || 2)) return;
+    const fadeTime = Math.max(0.5, c.fadeOut || 2);
+    if (d - ct > fadeTime) return;
     crossDoneRef.current[aid] = true;
     const i = cuesRef.current.findIndex((x) => x.id === aid);
     const next = cuesRef.current[i + 1];
-    if (next) startWithWait(next);
+    if (next) {
+      fadeOut(aid, fadeTime);
+      startWithWait(next);
+    }
   };
 
   const togglePause = () => {
@@ -875,6 +944,7 @@ export default function App() {
 
   // ---------- Progress ----------
   useEffect(() => {
+    if (!activeId && !pausedId) return;
     const id = setInterval(() => {
       const aid = activeRef.current;
       const yp = aid && ytRef.current[aid];
@@ -885,6 +955,12 @@ export default function App() {
         setProgress(d ? ct / d : 0);
         const yc = cuesRef.current.find((c) => c.id === aid);
         if (d && yc && !yc.duration) updateCue(aid, { duration: d });
+        if (yc && yc.endTime > 0 && ct >= yc.endTime) {
+          fadeOut(aid, yc.fadeOut || 1);
+          setActiveId(null);
+          followNext(aid);
+          return;
+        }
         checkCross(aid, ct, d);
       }
       const p = aid && playersRef.current[aid];
@@ -895,7 +971,7 @@ export default function App() {
       }
     }, 200);
     return () => clearInterval(id);
-  }, []);
+  }, [activeId, pausedId]);
 
   // ---------- Cue management ----------
   const newCue = (over) => ({
@@ -907,6 +983,8 @@ export default function App() {
     url: null,
     fileName: "",
     videoId: "",
+    startTime: 0,
+    endTime: 0,
     duration: 0,
     fadeIn: settings.defaultFade,
     fadeOut: settings.defaultFade,
@@ -937,7 +1015,10 @@ export default function App() {
       registerCue(cue);
       return cue;
     });
-    setCues((prev) => [...prev, ...newCues]);
+    setCues((prev) => {
+      pushUndo(prev);
+      return [...prev, ...newCues];
+    });
     setStatus(`${newCues.length} Datei(en) hinzugefügt.`);
   };
 
@@ -951,6 +1032,10 @@ export default function App() {
   const assignFile = (id, file) => {
     const c = cuesRef.current.find((x) => x.id === id);
     if (!c) return;
+    const oldP = playersRef.current[id];
+    if (oldP && oldP.audio.src && oldP.audio.src.startsWith("blob:")) {
+      URL.revokeObjectURL(oldP.audio.src);
+    }
     const url = URL.createObjectURL(file);
     registerCue({ ...c, url });
     updateCue(id, { url, fileName: file.name });
@@ -989,7 +1074,10 @@ export default function App() {
     if (patch.loop !== undefined && playersRef.current[id]) {
       playersRef.current[id].audio.loop = !!patch.loop;
     }
-    setCues((prev) => prev.map((c) => (c.id === id ? { ...c, ...patch } : c)));
+    setCues((prev) => {
+      pushUndo(prev);
+      return prev.map((c) => (c.id === id ? { ...c, ...patch } : c));
+    });
   };
 
   const moveCue = (id, dir) =>
@@ -997,6 +1085,7 @@ export default function App() {
       const i = prev.findIndex((c) => c.id === id);
       const j = i + dir;
       if (i < 0 || j < 0 || j >= prev.length) return prev;
+      pushUndo(prev);
       const n = [...prev];
       [n[i], n[j]] = [n[j], n[i]];
       return n;
@@ -1017,7 +1106,10 @@ export default function App() {
     if (activeId === id) setActiveId(null);
     if (pausedId === id) setPausedId(null);
     if (selectedId === id) setSelectedId(null);
-    setCues((prev) => prev.filter((c) => c.id !== id));
+    setCues((prev) => {
+      pushUndo(prev);
+      return prev.filter((c) => c.id !== id);
+    });
   };
 
   const removeMark = (id, idx) => {
@@ -1062,7 +1154,7 @@ export default function App() {
     setStatus("Setup exportiert.");
   };
 
-  const importSetup = async (file) => {
+  const importSetup = async (file, replace = false) => {
     try {
       const d = JSON.parse(await file.text());
       if (!d || !Array.isArray(d.cues)) throw new Error("format");
@@ -1071,6 +1163,8 @@ export default function App() {
           title: c.title || "Cue",
           type: c.type === "youtube" ? "youtube" : "file",
           videoId: c.videoId || "",
+          startTime: Number(c.startTime) || 0,
+          endTime: Number(c.endTime) || 0,
           fileName: c.fileName || "",
           section: c.section || "",
           note: c.note || "",
@@ -1088,10 +1182,20 @@ export default function App() {
           .filter((l) => imported[l.index])
           .map((l) => ({ id: imported[l.index].id, delay: Number(l.delay) || 0 }));
       });
-      setCues((prev) => [...prev, ...imported]);
+      if (replace) {
+        // clear existing players
+        Object.keys(playersRef.current).forEach((id) => {
+          const p = playersRef.current[id];
+          if (p.audio.src && p.audio.src.startsWith("blob:")) URL.revokeObjectURL(p.audio.src);
+          delete playersRef.current[id];
+        });
+        setCues(imported);
+      } else {
+        setCues((prev) => [...prev, ...imported]);
+      }
       if (d.settings) setSettings((s) => ({ ...s, ...d.settings }));
       if (d.keymap) setKeymap(d.keymap);
-      setStatus(`Setup geladen: ${imported.length} Cues. Musikdateien bitte erneut zuordnen.`);
+      setStatus(`Setup geladen: ${imported.length} Cues${replace ? " (ersetzt)" : ""}. Musikdateien bitte erneut zuordnen.`);
     } catch (e) {
       setStatus("Die Datei konnte nicht gelesen werden.");
     }
@@ -1120,10 +1224,12 @@ export default function App() {
   });
 
   const renderCues = (editable) => {
+    const list = editable ? cues : filteredCues;
     let lastSection = null;
     return (
       <ol className="space-y-2">
-        {cues.map((c, i) => {
+        {list.map((c, i) => {
+          const origIdx = cues.findIndex((x) => x.id === c.id);
           const isActive = activeId === c.id;
           const isSel = selCue && selCue.id === c.id;
           const header =
@@ -1148,7 +1254,7 @@ export default function App() {
               }`}
             >
               <div className="flex items-center gap-2">
-                <span className="w-5 shrink-0 text-center text-xs text-zinc-500">{i + 1}</span>
+                <span className="w-5 shrink-0 text-center text-xs text-zinc-500">{origIdx + 1}</span>
                 <button
                   onClick={(e) => {
                     e.stopPropagation();
@@ -1176,7 +1282,7 @@ export default function App() {
                     {" · "}
                     {c.duration ? fmt(c.duration) : "--:--"}
                     {" · ab "}
-                    {fmt(starts[i])}
+                    {fmt(starts[origIdx] || 0)}
                     {c.preWait > 0 && <span className="ml-2">⏱ {c.preWait} s</span>}
                     {c.endMode === "auto" && <span className="ml-2">→ Auto</span>}{c.endMode === "cross" && <span className="ml-2">⇄ Überblendung</span>}
                     {c.loop && <span className="ml-2 text-amber-400">↻ Schleife</span>}
@@ -1196,17 +1302,43 @@ export default function App() {
               {editable && (
                 <div className="mt-2 space-y-2">
                   {c.type === "youtube" && (
-                    <input
-                      defaultValue=""
-                      placeholder={c.videoId ? `Link ändern (aktuell: ${c.videoId})` : "YouTube-Link einfügen und Enter drücken"}
-                      onKeyDown={(e) => {
-                        if (e.key === "Enter" && e.currentTarget.value) {
-                          setYtLink(c.id, e.currentTarget.value);
-                          e.currentTarget.value = "";
-                        }
-                      }}
-                      className="w-full rounded-lg bg-zinc-950/60 px-3 py-1.5 text-xs text-zinc-300 placeholder-zinc-600 outline-none focus:ring-2 focus:ring-amber-400"
-                    />
+                    <>
+                      <input
+                        defaultValue=""
+                        placeholder={c.videoId ? `Link ändern (aktuell: ${c.videoId})` : "YouTube-Link einfügen und Enter drücken"}
+                        onKeyDown={(e) => {
+                          if (e.key === "Enter" && e.currentTarget.value) {
+                            setYtLink(c.id, e.currentTarget.value);
+                            e.currentTarget.value = "";
+                          }
+                        }}
+                        className="w-full rounded-lg bg-zinc-950/60 px-3 py-1.5 text-xs text-zinc-300 placeholder-zinc-600 outline-none focus:ring-2 focus:ring-amber-400"
+                      />
+                      <div className="grid grid-cols-2 gap-2 text-xs text-zinc-300">
+                        <label>
+                          Start (s)
+                          <input
+                            type="number"
+                            min="0"
+                            step="1"
+                            value={c.startTime || 0}
+                            onChange={(e) => updateCue(c.id, { startTime: Math.max(0, parseFloat(e.target.value) || 0) })}
+                            className="mt-1 w-full rounded-lg bg-zinc-950/60 px-2 py-1 text-xs"
+                          />
+                        </label>
+                        <label>
+                          Ende (s, 0=ganzes Video)
+                          <input
+                            type="number"
+                            min="0"
+                            step="1"
+                            value={c.endTime || 0}
+                            onChange={(e) => updateCue(c.id, { endTime: Math.max(0, parseFloat(e.target.value) || 0) })}
+                            className="mt-1 w-full rounded-lg bg-zinc-950/60 px-2 py-1 text-xs"
+                          />
+                        </label>
+                      </div>
+                    </>
                   )}
                   {needsFile && (
                     <label className="block rounded-lg bg-zinc-950/60 px-3 py-2 text-xs text-amber-400">
@@ -1579,7 +1711,7 @@ export default function App() {
   );
 
   const header = (
-    <header className="mb-5 flex flex-wrap items-end justify-between gap-3">
+    <header className="sticky top-0 z-40 -mx-4 mb-5 flex flex-wrap items-end justify-between gap-3 border-b border-zinc-800 bg-zinc-950/95 px-4 py-3 backdrop-blur md:-mx-6 md:px-6">
       <div>
         <h1 className="text-2xl font-bold tracking-tight">
           Show<span className="text-amber-400">cue</span>{" "}
@@ -1587,7 +1719,11 @@ export default function App() {
         </h1>
         <p role="status" aria-live="polite" className="text-xs text-zinc-400">{status}</p>
       </div>
-      {tabs}
+      <div className="flex items-center gap-2">
+        <button onClick={undo} disabled={!undoStack.length} className="rounded-lg bg-zinc-800 px-3 py-1.5 text-xs disabled:opacity-40 hover:bg-zinc-700">Rückgängig</button>
+        <button onClick={redo} disabled={!redoStack.length} className="rounded-lg bg-zinc-800 px-3 py-1.5 text-xs disabled:opacity-40 hover:bg-zinc-700">Wiederherstellen</button>
+        {tabs}
+      </div>
     </header>
   );
 
@@ -1611,6 +1747,11 @@ export default function App() {
           <p className="text-sm uppercase tracking-widest text-zinc-500">Als Nächstes</p>
           <p className="mt-1 text-2xl font-semibold md:text-3xl">{selCue ? selCue.title : "Ende der Liste"}</p>
           {selCue && selCue.note && <p className="mt-1 text-sm text-zinc-400">{selCue.note}</p>}
+          {shownCue && duration > 0 && (
+            <p className="mt-2 text-sm text-amber-300">
+              Nächster in {fmt(Math.max(0, duration - elapsed))}
+            </p>
+          )}
         </div>
         <button
           onClick={goSelected}
@@ -1635,20 +1776,22 @@ export default function App() {
     );
   } else if (view === "edit") {
     body = (
-      <div className="grid gap-5 md:grid-cols-2">
-        <section className="space-y-4 rounded-2xl border border-zinc-800 bg-zinc-900 p-4">
+      <div className="grid h-[calc(100vh-7.5rem)] gap-5 md:grid-cols-2">
+        <section className="flex flex-col space-y-4 overflow-y-auto rounded-2xl border border-zinc-800 bg-zinc-900 p-4">
           <p className="text-xs uppercase tracking-widest text-zinc-500">Musik hinzufügen</p>
           {uploadBlock}
           <p className="pt-2 text-xs uppercase tracking-widest text-zinc-500">Fernbedienung belegen</p>
           {renderRemoteMapping()}
         </section>
-        <section className="rounded-2xl border border-zinc-800 bg-zinc-900 p-4">
-          <p className="mb-3 text-xs uppercase tracking-widest text-zinc-500">Cues bearbeiten ({cues.length})</p>
-          {cues.length === 0 ? (
-            <p className="rounded-xl border border-dashed border-zinc-700 p-6 text-center text-sm text-zinc-500">Noch keine Cues.</p>
-          ) : (
-            renderCues(true)
-          )}
+        <section className="flex flex-col overflow-hidden rounded-2xl border border-zinc-800 bg-zinc-900 p-4">
+          <p className="mb-3 shrink-0 text-xs uppercase tracking-widest text-zinc-500">Cues bearbeiten ({cues.length})</p>
+          <div className="flex-1 overflow-y-auto">
+            {cues.length === 0 ? (
+              <p className="rounded-xl border border-dashed border-zinc-700 p-6 text-center text-sm text-zinc-500">Noch keine Cues.</p>
+            ) : (
+              renderCues(true)
+            )}
+          </div>
         </section>
       </div>
     );
@@ -1707,8 +1850,12 @@ export default function App() {
             <div className="mt-3 flex flex-wrap gap-2">
               <button onClick={exportSetup} className="rounded-lg bg-amber-400 px-4 py-2 text-xs font-bold text-zinc-950 hover:bg-amber-300">Setup exportieren</button>
               <label className="cursor-pointer rounded-lg bg-zinc-800 px-4 py-2 text-xs hover:bg-zinc-700">
-                Setup importieren
-                <input type="file" accept="application/json,.json" className="sr-only" onChange={(e) => { if (e.target.files[0]) importSetup(e.target.files[0]); e.target.value = ""; }} />
+                Anhängen
+                <input type="file" accept="application/json,.json" className="sr-only" onChange={(e) => { if (e.target.files[0]) importSetup(e.target.files[0], false); e.target.value = ""; }} />
+              </label>
+              <label className="cursor-pointer rounded-lg bg-zinc-800 px-4 py-2 text-xs hover:bg-zinc-700">
+                Ersetzen
+                <input type="file" accept="application/json,.json" className="sr-only" onChange={(e) => { if (e.target.files[0]) importSetup(e.target.files[0], true); e.target.value = ""; }} />
               </label>
             </div>
           </div>
@@ -1731,10 +1878,23 @@ export default function App() {
             {timerCard}
           </section>
           <section className="rounded-2xl border border-zinc-800 bg-zinc-900 p-4">
-            <p className="mb-3 text-xs uppercase tracking-widest text-zinc-500">Cue-Liste ({cues.length})</p>
+            <div className="mb-3 flex items-center justify-between gap-2">
+              <p className="text-xs uppercase tracking-widest text-zinc-500">Cue-Liste ({filteredCues.length}/{cues.length})</p>
+              <input
+                type="search"
+                placeholder="Suchen…"
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                className="w-32 rounded-lg bg-zinc-800 px-2 py-1 text-xs"
+              />
+            </div>
             {cues.length === 0 ? (
               <p className="rounded-xl border border-dashed border-zinc-700 p-6 text-center text-sm text-zinc-500">
                 Noch keine Cues. Wechsle zu „Bearbeiten“ oder nutze den Demo-Modus.
+              </p>
+            ) : filteredCues.length === 0 ? (
+              <p className="rounded-xl border border-dashed border-zinc-700 p-6 text-center text-sm text-zinc-500">
+                Keine Treffer für „{searchQuery}“.
               </p>
             ) : (
               renderCues(false)
@@ -1751,10 +1911,12 @@ export default function App() {
   const themeClass = settings.theme === "buehne" ? "" : `theme-${settings.theme}`;
 
   return (
-    <div className={`min-h-screen bg-zinc-950 p-4 font-sans text-zinc-100 md:p-6 ${themeClass}`}>
+    <div className={`min-h-screen bg-zinc-950 font-sans text-zinc-100 ${themeClass}`}>
       <style>{THEME_CSS}</style>
-      {header}
-      {body}
+      <div className="p-4 md:p-6">
+        {header}
+        {body}
+      </div>
       {flashKey > 0 && settings.signal && (
         <div
           key={flashKey}
@@ -1770,6 +1932,7 @@ export default function App() {
             <div id={`yt-${c.id}`} />
           </div>
         ))}
+      </div>
     </div>
   );
 }

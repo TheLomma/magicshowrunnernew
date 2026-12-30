@@ -1,4 +1,4 @@
-# Showcue 2.2.0
+# Showcue 9.3
 
 Musik- und Effektsteuerung fuer Zaubershows. Laeuft im Browser. Lokale Musik bleibt auf dem Geraet.
 
