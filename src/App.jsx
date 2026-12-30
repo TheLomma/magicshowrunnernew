@@ -237,7 +237,6 @@ export default function App() {
   learningRef.current = learning;
   playingRef.current = activeId;
 
-  // ---------- Persistenz ----------
   useEffect(() => {
     try {
       const toSave = cues.map(({ url, ...rest }) => rest);
@@ -288,6 +287,8 @@ export default function App() {
   const totalRuntime = cues.reduce((sum, c) => sum + (c.duration || 0), 0);
   const targetSec = settings.targetMin * 60;
   const diffSec = totalRuntime - targetSec;
+  const markCue = shownCue || selCue;
+
   const filteredCues = searchQuery
     ? cues.filter((c) =>
         (c.title || "").toLowerCase().includes(searchQuery.toLowerCase()) ||
@@ -296,7 +297,6 @@ export default function App() {
       )
     : cues;
 
-  // ---------- Audio engine ----------
   const getCtx = () => {
     if (!ctxRef.current) {
       const AC = window.AudioContext || window.webkitAudioContext;
@@ -364,7 +364,6 @@ export default function App() {
     return p;
   };
 
-  // ---------- YouTube ----------
   const loadYT = () =>
     new Promise((resolve) => {
       if (window.YT && window.YT.Player) return resolve(window.YT);
@@ -494,7 +493,6 @@ export default function App() {
     setStatus(`Läuft: ${cue.title}`);
   };
 
-  // ---------- Playback ----------
   const signal = () => {
     if (settings.signal) setFlashKey((k) => k + 1);
   };
@@ -707,7 +705,6 @@ export default function App() {
     setView((v) => order[(order.indexOf(v) + 1) % order.length]);
   };
 
-  // ---------- Preview (Vorhören, Musikdateien only) ----------
   const togglePreview = (c) => {
     if (previewRef.current) {
       previewRef.current.audio.pause();
@@ -733,7 +730,6 @@ export default function App() {
     setPreviewId(c.id);
   };
 
-  // ---------- Sound effects ----------
   const hit = (ctx, t, freq, vol, len) => {
     const src = ctx.createBufferSource();
     src.buffer = noiseRef.current;
@@ -787,39 +783,24 @@ export default function App() {
     }
   };
 
-  // ---------- Remote / keyboard dispatcher ----------
   const run = (a) => {
     switch (a) {
-      case "next":
-        return selectBy(1);
-      case "prev":
-        return selectBy(-1);
-      case "go":
-        return goSelected();
-      case "pause":
-        return togglePause();
-      case "stop":
-        return stopMusic(1.5);
-      case "emergency":
-        return emergency();
-      case "duck":
-        return setDuck((d) => !d);
-      case "mark":
-        return addMark();
-      case "timer":
-        return setTimer((t) => ({ ...t, running: !t.running, done: false }));
+      case "next": return selectBy(1);
+      case "prev": return selectBy(-1);
+      case "go": return goSelected();
+      case "pause": return togglePause();
+      case "stop": return stopMusic(1.5);
+      case "emergency": return emergency();
+      case "duck": return setDuck((d) => !d);
+      case "mark": return addMark();
+      case "timer": return setTimer((t) => ({ ...t, running: !t.running, done: false }));
       case "applause":
       case "drum":
-      case "bell":
-        return playFx(a);
-      case "view":
-        return cycleView();
-      case "seekBack":
-        return seekBy(-10);
-      case "seekFwd":
-        return seekBy(10);
-      default:
-        return;
+      case "bell": return playFx(a);
+      case "view": return cycleView();
+      case "seekBack": return seekBy(-10);
+      case "seekFwd": return seekBy(10);
+      default: return;
     }
   };
   runRef.current = run;
@@ -924,7 +905,6 @@ export default function App() {
       .catch(() => {});
   }, [view]);
 
-  // ---------- Timer ----------
   useEffect(() => {
     if (!timer.running) return;
     const id = setInterval(() => {
@@ -942,7 +922,6 @@ export default function App() {
 
   const setPreset = (min) => setTimer({ total: min * 60, left: min * 60, running: false, done: false });
 
-  // ---------- Progress ----------
   useEffect(() => {
     if (!activeId && !pausedId) return;
     const id = setInterval(() => {
@@ -973,7 +952,6 @@ export default function App() {
     return () => clearInterval(id);
   }, [activeId, pausedId]);
 
-  // ---------- Cue management ----------
   const newCue = (over) => ({
     id: uid(),
     type: "file",
@@ -1118,7 +1096,6 @@ export default function App() {
     updateCue(id, { marks: (c.marks || []).filter((_, i) => i !== idx) });
   };
 
-  // ---------- Setup save / load ----------
   const exportSetup = () => {
     const data = {
       app: "Showcue",
@@ -1130,6 +1107,8 @@ export default function App() {
         title: c.title,
         type: c.type,
         videoId: c.videoId || "",
+        startTime: c.startTime || 0,
+        endTime: c.endTime || 0,
         fileName: c.fileName || "",
         section: c.section || "",
         note: c.note || "",
@@ -1183,7 +1162,6 @@ export default function App() {
           .map((l) => ({ id: imported[l.index].id, delay: Number(l.delay) || 0 }));
       });
       if (replace) {
-        // clear existing players
         Object.keys(playersRef.current).forEach((id) => {
           const p = playersRef.current[id];
           if (p.audio.src && p.audio.src.startsWith("blob:")) URL.revokeObjectURL(p.audio.src);
@@ -1215,7 +1193,6 @@ export default function App() {
   const timerPct = timer.total ? ((timer.total - timer.left) / timer.total) * 100 : 0;
   const timerWarn = timer.running && timer.left <= 60;
 
-  // ---------- Blocks ----------
   const starts = [];
   let acc = 0;
   cues.forEach((c, i) => {
@@ -1384,97 +1361,13 @@ export default function App() {
                       </select>
                     </label>
                   </div>
-                  <div className="text-xs">
-                    <span className="text-zinc-500">Zusätzlich starten (Chain):</span>
-                    <div className="mt-1 flex flex-wrap items-center gap-2">
-                      {(c.chain || []).map((l, li) => {
-                        const t = cues.find((x) => x.id === l.id);
-                        return (
-                          <span key={li} className="flex items-center gap-1 rounded-lg bg-zinc-800 px-2 py-1 text-zinc-200">
-                            {t ? t.title : "(gelöscht)"} +
-                            <input
-                              type="number"
-                              min="0"
-                              step="0.5"
-                              value={l.delay || 0}
-                              aria-label="Verzögerung in Sekunden"
-                              onChange={(e) =>
-                                updateCue(c.id, {
-                                  chain: (c.chain || []).map((x, k) =>
-                                    k === li ? { ...x, delay: Math.max(0, parseFloat(e.target.value) || 0) } : x
-                                  ),
-                                })
-                              }
-                              className="w-14 rounded bg-zinc-950/60 px-1 text-xs"
-                            />
-                            s
-                            <button
-                              onClick={() => updateCue(c.id, { chain: (c.chain || []).filter((_, k) => k !== li) })}
-                              aria-label="Verknüpfung entfernen"
-                              className="text-zinc-500 hover:text-red-400"
-                            >
-                              ✕
-                            </button>
-                          </span>
-                        );
-                      })}
-                      <select
-                        value=""
-                        onChange={(e) => {
-                          if (!e.target.value) return;
-                          updateCue(c.id, { chain: [...(c.chain || []), { id: e.target.value, delay: 0 }] });
-                        }}
-                        className="rounded-lg bg-zinc-800 px-2 py-1 text-xs"
-                      >
-                        <option value="">+ Cue hinzufügen</option>
-                        {cues
-                          .filter((x) => x.id !== c.id)
-                          .map((x) => (
-                            <option key={x.id} value={x.id}>
-                              {x.title}
-                            </option>
-                          ))}
-                      </select>
-                    </div>
-                  </div>
                   <textarea
                     value={c.note}
                     onChange={(e) => updateCue(c.id, { note: e.target.value })}
-                    placeholder="Stichwort-Skript, z. B. „Ring kommt aus der Tasche“"
+                    placeholder="Stichwort / Skript"
                     rows={2}
                     className="w-full rounded-lg bg-zinc-950/60 px-3 py-1.5 text-xs text-zinc-300 placeholder-zinc-600 outline-none focus:ring-2 focus:ring-amber-400"
                   />
-                  <div className="grid grid-cols-3 gap-3 text-xs text-zinc-400">
-                    <label>
-                      Einblenden {c.fadeIn} s
-                      <input type="range" min="0" max="10" step="0.5" value={c.fadeIn} onChange={(e) => updateCue(c.id, { fadeIn: parseFloat(e.target.value) })} className="w-full accent-amber-400" />
-                    </label>
-                    <label>
-                      Ausblenden {c.fadeOut} s
-                      <input type="range" min="0" max="10" step="0.5" value={c.fadeOut} onChange={(e) => updateCue(c.id, { fadeOut: parseFloat(e.target.value) })} className="w-full accent-amber-400" />
-                    </label>
-                    <label>
-                      Lautstärke {Math.round(c.volume * 100)} %
-                      <input type="range" min="0" max="1" step="0.01" value={c.volume} onChange={(e) => updateCue(c.id, { volume: parseFloat(e.target.value) })} className="w-full accent-amber-400" />
-                    </label>
-                  </div>
-                  <div className="flex flex-wrap items-center gap-2 text-xs">
-                    <span className="text-zinc-500">Sprungmarken:</span>
-                    {(c.marks || []).map((m, mi) => (
-                      <span key={mi} className="flex items-center gap-1 rounded-lg bg-zinc-800 px-2 py-1">
-                        <button onClick={() => { setSelectedId(c.id); if (activeRef.current === c.id) seekAbs(m.t); else setStatus(`Marke ${fmt(m.t)} – starte den Cue, dann springen.`); }} className="text-zinc-200">
-                          {fmt(m.t)}
-                        </button>
-                        <button onClick={() => removeMark(c.id, mi)} aria-label="Marke entfernen" className="text-zinc-500 hover:text-red-400">✕</button>
-                      </span>
-                    ))}
-                    {!(c.marks || []).length && <span className="text-zinc-600">keine</span>}
-                  </div>
-                  {c.type === "file" && c.url && (
-                    <button onClick={() => togglePreview(c)} className="rounded-lg bg-zinc-800 px-3 py-1.5 text-xs hover:bg-zinc-700">
-                      {previewId === c.id ? "Vorhören stoppen" : "Vorhören (ohne Publikum)"}
-                    </button>
-                  )}
                 </div>
               )}
             </li>,
@@ -1485,224 +1378,162 @@ export default function App() {
   };
 
   const renderMarks = (c) => {
-    if (!c) return null;
-    const marks = c.marks || [];
+    if (!c || !c.marks || !c.marks.length) return null;
     return (
-      <div className="mt-3 flex flex-wrap items-center gap-2 text-xs">
-        <button onClick={addMark} className="rounded-lg bg-zinc-800 px-3 py-2 hover:bg-zinc-700">+ Sprungmarke (M)</button>
-        {marks.map((m, i) => (
-          <button key={i} onClick={() => (activeRef.current === c.id ? seekAbs(m.t) : setStatus("Cue starten, dann zur Marke springen."))} className="rounded-lg bg-zinc-800 px-3 py-2 text-zinc-200 hover:bg-zinc-700">
-            {fmt(m.t)}
+      <div className="mt-3 flex flex-wrap gap-2">
+        {c.marks.map((m, i) => (
+          <button
+            key={i}
+            onClick={() => seekAbs(m.t)}
+            className="rounded-lg bg-zinc-800 px-3 py-1 text-xs hover:bg-zinc-700"
+          >
+            {m.label} ({fmt(m.t)})
           </button>
         ))}
       </div>
     );
   };
 
-  const seekControls = (big) => (
-    <div className="mt-3">
-      <input
-        type="range"
-        min="0"
-        max={duration || 0}
-        step="0.1"
-        value={Math.min(scrub ?? elapsed, duration || 0)}
-        disabled={!shownCue || !duration}
-        aria-label="Position im Titel"
-        onChange={(e) => {
-          const v = parseFloat(e.target.value);
-          setScrub(v);
-          seekAbs(v);
-        }}
-        onPointerUp={() => setScrub(null)}
-        onTouchEnd={() => setScrub(null)}
-        onKeyUp={() => setScrub(null)}
-        className="w-full accent-amber-400 disabled:opacity-40"
-      />
-      <div className="mt-2 grid grid-cols-4 gap-2">
-        {[[-15, "-15 s"], [-5, "-5 s"], [5, "+5 s"], [15, "+15 s"]].map(([d, l]) => (
-          <button
-            key={d}
-            disabled={!shownCue}
-            onClick={() => seekBy(d)}
-            className={`rounded-lg bg-zinc-800 font-medium hover:bg-zinc-700 disabled:opacity-40 focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-400 ${big ? "py-4 text-base" : "py-2 text-xs"}`}
-          >
-            {l}
-          </button>
-        ))}
-      </div>
+  const seekControls = (big = false) => (
+    <div className={`mt-3 flex gap-2 ${big ? "justify-center" : ""}`}>
+      <button onClick={() => seekBy(-15)} className={btn}>−15</button>
+      <button onClick={() => seekBy(-5)} className={btn}>−5</button>
+      <button onClick={() => seekBy(5)} className={btn}>+5</button>
+      <button onClick={() => seekBy(15)} className={btn}>+15</button>
     </div>
   );
 
   const emergencyButton = (
     <button
       onClick={emergency}
-      className="w-full rounded-xl bg-red-600 py-4 text-base font-black uppercase tracking-wider text-white shadow-lg shadow-red-600/20 hover:bg-red-500 focus:outline-none focus-visible:ring-4 focus-visible:ring-red-300"
+      className="w-full rounded-xl bg-red-600 py-4 text-lg font-bold text-white hover:bg-red-500"
     >
-      NOT-STOPP <span className="text-xs font-medium normal-case opacity-80">(Esc)</span>
+      NOT-STOPP
     </button>
+  );
+
+  const uploadBlock = (
+    <div className="space-y-3">
+      <label className="block cursor-pointer rounded-xl border border-dashed border-zinc-700 p-4 text-center text-sm hover:border-amber-400">
+        Musikdateien hochladen
+        <input
+          type="file"
+          multiple
+          accept="audio/*"
+          className="sr-only"
+          onChange={(e) => e.target.files && addFiles(e.target.files)}
+        />
+      </label>
+      <button onClick={loadDemos} className={btn}>Demo-Modus laden</button>
+      <div className="flex gap-2">
+        <input
+          value={ytUrl}
+          onChange={(e) => setYtUrl(e.target.value)}
+          placeholder="YouTube-Link"
+          className="flex-1 rounded-lg bg-zinc-800 px-3 py-2 text-sm"
+          onKeyDown={(e) => {
+            if (e.key === "Enter") {
+              if (addYouTube(ytUrl)) setYtUrl("");
+            }
+          }}
+        />
+        <button
+          onClick={() => {
+            if (addYouTube(ytUrl)) setYtUrl("");
+          }}
+          className={btn}
+        >
+          +
+        </button>
+      </div>
+      <button onClick={addExampleSlots} className={btn}>YouTube-Platzhalter</button>
+    </div>
+  );
+
+  const renderRemoteMapping = () => (
+    <div className="space-y-2 text-xs">
+      {ACTIONS.map((a) => (
+        <div key={a.id} className="flex items-center justify-between gap-2">
+          <span>{a.label}</span>
+          <button
+            onClick={() => startLearn(a.id)}
+            className={`rounded px-2 py-1 ${learning === `${a.id}|tap` ? "bg-amber-400 text-zinc-950" : "bg-zinc-800"}`}
+          >
+            {Object.entries(keymap).find(([k, v]) => v === a.id && !k.includes("#"))?.[0] || "—"}
+          </button>
+        </div>
+      ))}
+    </div>
+  );
+
+  const runtimeCard = (
+    <div className="rounded-2xl border border-zinc-800 bg-zinc-900 p-4">
+      <p className="text-xs uppercase tracking-widest text-zinc-500">Laufzeit</p>
+      <p className="mt-1 text-2xl font-semibold">{fmt(totalRuntime)}</p>
+      <p className="text-xs text-zinc-500">Ziel: {settings.targetMin} min ({diffSec > 0 ? "+" : ""}{fmt(Math.abs(diffSec))})</p>
+    </div>
   );
 
   const performanceCard = (
     <div className="rounded-2xl border border-zinc-800 bg-zinc-900 p-4">
-      <p className="text-xs uppercase tracking-widest text-zinc-500">Jetzt</p>
-      <p className="mt-1 truncate text-lg font-semibold">{shownCue ? shownCue.title : "Nichts läuft"}</p>
-      {shownCue && shownCue.note && <p className="mt-1 text-sm text-amber-300">{shownCue.note}</p>}
-      <div className="mt-2 h-2 w-full overflow-hidden rounded-full bg-zinc-800">
-        <div className="h-full bg-amber-400 transition-[width] duration-200" style={{ width: `${Math.min(100, progress * 100)}%` }} />
+      <p className="text-xs uppercase tracking-widest text-zinc-500">Wiedergabe</p>
+      <div className="mt-3 flex items-center gap-3">
+        <input
+          type="range"
+          min="0"
+          max="1"
+          step="0.01"
+          value={masterVol}
+          onChange={(e) => setMasterVol(parseFloat(e.target.value))}
+          className="flex-1 accent-amber-400"
+        />
+        <span className="w-12 text-right text-sm">{Math.round(masterVol * 100)}%</span>
       </div>
-      <div className="mt-1 flex justify-between text-xs tabular-nums text-zinc-400">
-        <span>{fmt(elapsed)}</span>
-        <span>{duration ? fmt(duration) : "--:--"}</span>
-      </div>
-      {seekControls(false)}
-      <button
-        onClick={goSelected}
-        disabled={!selCue}
-        className="mt-4 w-full rounded-xl bg-amber-400 py-5 text-lg font-bold text-zinc-950 shadow-lg shadow-amber-400/10 transition hover:bg-amber-300 disabled:opacity-40 focus:outline-none focus-visible:ring-4 focus-visible:ring-amber-200"
-      >
-        GO
-        <span className="block truncate text-xs font-medium opacity-80">
-          {selCue ? `Ausgewählt: ${selCue.title}` : "Keine weiteren Cues"}
-        </span>
-      </button>
-      <div className="mt-3 grid grid-cols-3 gap-2">
-        <button onClick={togglePause} className={btn}>{activeId ? "Pause" : "Weiter"}</button>
-        <button onClick={() => stopMusic(1.5)} className={btn}>Stille</button>
-        <button onClick={() => setDuck((d) => !d)} className={`${btn} ${duck ? "ring-2 ring-amber-400" : ""}`}>
-          {duck ? "Ansage aus" : "Ansage"}
-        </button>
-      </div>
-      {renderMarks(markCue)}
-      <div className="mt-4">{emergencyButton}</div>
-      <label className="mt-4 block text-xs text-zinc-400">
-        Gesamtlautstärke der App: {Math.round(masterVol * 100)} %
-        <input type="range" min="0" max="1" step="0.01" value={masterVol} onChange={(e) => setMasterVol(parseFloat(e.target.value))} className="mt-1 w-full accent-amber-400" />
-      </label>
-    </div>
-  );
-
-  const timerCard = (
-    <div className="rounded-2xl border border-zinc-800 bg-zinc-900 p-4">
-      <div className="flex items-center justify-between">
-        <p className="text-xs uppercase tracking-widest text-zinc-500">Timer</p>
-        <span className={`text-3xl font-bold tabular-nums ${timerWarn ? "text-red-400" : "text-zinc-100"}`}>{fmt(timer.left)}</span>
-      </div>
-      <div className="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-zinc-800">
-        <div className="h-full bg-amber-400" style={{ width: `${timerPct}%` }} />
-      </div>
-      <div className="mt-3 flex flex-wrap gap-2">
-        {[5, 10, 15, 20].map((m) => (
-          <button key={m} onClick={() => setPreset(m)} className="rounded-lg bg-zinc-800 px-3 py-2 text-xs hover:bg-zinc-700">{m} min</button>
-        ))}
-        <button onClick={() => setTimer((t) => ({ ...t, running: !t.running, done: false }))} className="ml-auto rounded-lg bg-amber-400 px-4 py-2 text-xs font-bold text-zinc-950 hover:bg-amber-300">
-          {timer.running ? "Pause" : "Start"}
-        </button>
-        <button onClick={() => setTimer((t) => ({ ...t, left: t.total, running: false, done: false }))} className="rounded-lg bg-zinc-800 px-4 py-2 text-xs hover:bg-zinc-700">Reset</button>
-      </div>
+      {seekControls()}
     </div>
   );
 
   const effectsCard = (
     <div className="rounded-2xl border border-zinc-800 bg-zinc-900 p-4">
       <p className="text-xs uppercase tracking-widest text-zinc-500">Effekte</p>
-      <div className="mt-2 grid grid-cols-3 gap-2">
-        {[["applause", "Applaus", "1"], ["drum", "Trommelwirbel", "2"], ["bell", "Glocke", "3"]].map(([type, label, key]) => (
-          <button key={type} onClick={() => playFx(type)} className="rounded-xl bg-zinc-800 py-4 text-sm font-medium hover:bg-zinc-700">
-            {label}
-            <span className="block text-xs text-zinc-500">{key}</span>
-          </button>
+      <div className="mt-3 grid grid-cols-3 gap-2">
+        <button onClick={() => playFx("applause")} className={btn}>Applaus</button>
+        <button onClick={() => playFx("drum")} className={btn}>Wirbel</button>
+        <button onClick={() => playFx("bell")} className={btn}>Glocke</button>
+      </div>
+    </div>
+  );
+
+  const timerCard = (
+    <div className="rounded-2xl border border-zinc-800 bg-zinc-900 p-4">
+      <p className="text-xs uppercase tracking-widest text-zinc-500">Timer</p>
+      <p className={`mt-2 text-3xl font-bold tabular-nums ${timerWarn ? "text-amber-400" : ""}`}>{fmt(timer.left)}</p>
+      <div className="mt-2 h-2 overflow-hidden rounded-full bg-zinc-800">
+        <div className="h-full bg-amber-400" style={{ width: `${timerPct}%` }} />
+      </div>
+      <div className="mt-3 flex flex-wrap gap-2">
+        {[5, 10, 15, 30, 60].map((m) => (
+          <button key={m} onClick={() => setPreset(m)} className={btn}>{m} min</button>
         ))}
-      </div>
-    </div>
-  );
-
-  const runtimeCard = (
-    <div className="rounded-2xl border border-zinc-800 bg-zinc-900 p-4 text-xs text-zinc-300">
-      <p className="text-xs uppercase tracking-widest text-zinc-500">Zeitplan</p>
-      <div className="mt-2 grid grid-cols-3 gap-2 text-center">
-        <div><div className="text-lg font-semibold tabular-nums">{fmt(totalRuntime)}</div><div className="text-zinc-500">Laufzeit</div></div>
-        <div><div className="text-lg font-semibold tabular-nums">{settings.targetMin} min</div><div className="text-zinc-500">Ziel</div></div>
-        <div>
-          <div className={`text-lg font-semibold tabular-nums ${diffSec > 0 ? "text-red-400" : "text-emerald-400"}`}>
-            {diffSec > 0 ? "+" : "-"}{fmt(Math.abs(diffSec))}
-          </div>
-          <div className="text-zinc-500">{diffSec > 0 ? "über Ziel" : "unter Ziel"}</div>
-        </div>
-      </div>
-    </div>
-  );
-
-  const uploadBlock = (
-    <div className="space-y-2">
-      <div className="flex flex-wrap items-center gap-2">
-        <label className="cursor-pointer rounded-lg bg-zinc-800 px-3 py-2 text-xs font-medium hover:bg-zinc-700 focus-within:ring-2 focus-within:ring-amber-400">
-          + Musikdateien
-          <input type="file" accept="audio/*" multiple className="sr-only" onChange={(e) => { addFiles(e.target.files); e.target.value = ""; }} />
-        </label>
-        <button onClick={loadDemos} className="rounded-lg bg-amber-400 px-3 py-2 text-xs font-bold text-zinc-950 hover:bg-amber-300">
-          Demo-Modus: 3 Demo-Tracks
-        </button>
-        <button onClick={addExampleSlots} className="rounded-lg bg-zinc-800 px-3 py-2 text-xs hover:bg-zinc-700">
-          + 3 YouTube-Platzhalter
-        </button>
-      </div>
-      <div className="flex gap-2">
-        <input
-          value={ytUrl}
-          onChange={(e) => setYtUrl(e.target.value)}
-          onKeyDown={(e) => {
-            if (e.key === "Enter" && addYouTube(ytUrl)) setYtUrl("");
-          }}
-          placeholder="YouTube-Link einfügen"
-          aria-label="YouTube-Link"
-          className="min-w-0 flex-1 rounded-lg bg-zinc-950/60 px-3 py-2 text-xs outline-none focus:ring-2 focus:ring-amber-400"
-        />
-        <button onClick={() => { if (addYouTube(ytUrl)) setYtUrl(""); }} className="rounded-lg bg-zinc-800 px-3 py-2 text-xs hover:bg-zinc-700">
-          Hinzufügen
+        <button onClick={() => setTimer((t) => ({ ...t, running: !t.running, done: false }))} className={btn}>
+          {timer.running ? "Pause" : "Start"}
         </button>
       </div>
     </div>
   );
 
-  const renderRemoteMapping = () => (
-    <div className="divide-y divide-zinc-800">
-      <p className="pb-2 text-[10px] uppercase tracking-widest text-zinc-500">Tippen · Doppeltipp · Halten</p>
-      {ACTIONS.map((a) => (
-        <div key={a.id} className="py-2 text-xs">
-          <div className="text-zinc-300">{a.label}</div>
-          <div className="mt-1 flex flex-wrap gap-2">
-            {[["tap", "Tippen"], ["double", "Doppeltipp"], ["hold", "Halten"]].map(([g, gl]) => {
-              const key = Object.keys(keymap).find((k) => keymap[k] === a.id && gestureOf(k) === g);
-              const v = `${a.id}|${g}`;
-              return (
-                <button
-                  key={g}
-                  onClick={() => startLearn(a.id, g)}
-                  className={`rounded-lg px-2 py-1.5 ${learning === v ? "bg-amber-400 font-bold text-zinc-950" : "bg-zinc-800 hover:bg-zinc-700"}`}
-                >
-                  {gl}: {learning === v ? "Taste drücken…" : key ? keyLabel(key) : "frei"}
-                </button>
-              );
-            })}
-          </div>
-        </div>
-      ))}
-      <button onClick={() => setKeymap(DEFAULT_KEYMAP)} className="mt-3 text-xs text-zinc-500 hover:text-zinc-300">
-        Standardbelegung wiederherstellen
-      </button>
-    </div>
-  );
-
-  // ---------- Views ----------
   const tabs = (
-    <div className="flex flex-wrap rounded-xl bg-zinc-900 p-1 text-xs">
-      {[["show", "Show"], ["stage", "Übersicht"], ["edit", "Bearbeiten"], ["settings", "Einstellungen"]].map(([id, label]) => (
+    <div className="flex flex-wrap gap-1">
+      {[
+        ["show", "Übersicht"],
+        ["stage", "Show"],
+        ["edit", "Bearbeiten"],
+        ["settings", "Einstellungen"],
+      ].map(([id, label]) => (
         <button
           key={id}
           onClick={() => setView(id)}
-          aria-pressed={view === id}
-          className={`rounded-lg px-4 py-3 font-semibold ${view === id ? "bg-amber-400 text-zinc-950" : "text-zinc-400 hover:text-zinc-200"}`}
+          className={`rounded-lg px-3 py-1.5 text-xs ${view === id ? "bg-amber-400 font-bold text-zinc-950" : "bg-zinc-800 hover:bg-zinc-700"}`}
         >
           {label}
         </button>
@@ -1838,9 +1669,6 @@ export default function App() {
                 <option key={d.deviceId} value={d.deviceId}>{d.label || "Ausgabegerät"}</option>
               ))}
             </select>
-            <span className="mt-1 block text-xs text-zinc-500">
-              {devices.length ? "Nur in Chrome am Laptop wählbar." : "Geräteauswahl ist im Browser nicht verfügbar."}
-            </span>
           </label>
         </section>
         <section className="space-y-4 rounded-2xl border border-zinc-800 bg-zinc-900 p-4">
@@ -1899,9 +1727,6 @@ export default function App() {
             ) : (
               renderCues(false)
             )}
-            <p className="mt-4 text-xs text-zinc-600">
-              Fernbedienung: Lautstärke + / − wählt den nächsten bzw. vorherigen Cue, Enter startet ihn. Esc ist NOT-STOPP.
-            </p>
           </section>
         </div>
       </div>
@@ -1932,7 +1757,6 @@ export default function App() {
             <div id={`yt-${c.id}`} />
           </div>
         ))}
-      </div>
     </div>
   );
 }
