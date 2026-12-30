@@ -1,6 +1,6 @@
 import { useState, useRef, useEffect } from "react";
 
-const VERSION = "9.3";
+const VERSION = "9.4";
 
 const uid = () => Math.random().toString(36).slice(2, 9);
 
@@ -1360,6 +1360,110 @@ export default function App() {
                         <option value="cross">Nächsten vor Ende überblenden</option>
                       </select>
                     </label>
+                  </div>
+                  <div className="grid grid-cols-3 gap-2 text-xs text-zinc-300">
+                    <label>
+                      Lautstärke
+                      <input
+                        type="range"
+                        min="0"
+                        max="1"
+                        step="0.01"
+                        value={c.volume ?? 0.9}
+                        onChange={(e) => updateCue(c.id, { volume: parseFloat(e.target.value) })}
+                        className="mt-1 w-full accent-amber-400"
+                      />
+                      <span className="text-zinc-500">{Math.round((c.volume ?? 0.9) * 100)}%</span>
+                    </label>
+                    <label>
+                      Einblenden (s)
+                      <input
+                        type="number"
+                        min="0"
+                        max="15"
+                        step="0.5"
+                        value={c.fadeIn ?? 2}
+                        onChange={(e) => updateCue(c.id, { fadeIn: Math.max(0, parseFloat(e.target.value) || 0) })}
+                        className="mt-1 w-full rounded-lg bg-zinc-950/60 px-2 py-1 text-xs"
+                      />
+                    </label>
+                    <label>
+                      Ausblenden (s)
+                      <input
+                        type="number"
+                        min="0"
+                        max="15"
+                        step="0.5"
+                        value={c.fadeOut ?? 2}
+                        onChange={(e) => updateCue(c.id, { fadeOut: Math.max(0, parseFloat(e.target.value) || 0) })}
+                        className="mt-1 w-full rounded-lg bg-zinc-950/60 px-2 py-1 text-xs"
+                      />
+                    </label>
+                  </div>
+                  {c.type === "file" && c.url && (
+                    <button
+                      onClick={() => togglePreview(c)}
+                      className={`rounded-lg px-3 py-1 text-xs ${previewId === c.id ? "bg-amber-400 text-zinc-950" : "bg-zinc-800 hover:bg-zinc-700"}`}
+                    >
+                      {previewId === c.id ? "Vorhören stoppen" : "Vorhören"}
+                    </button>
+                  )}
+                  <div className="text-xs">
+                    <span className="text-zinc-500">Sprungmarken:</span>
+                    <div className="mt-1 flex flex-wrap gap-1">
+                      {(c.marks || []).map((m, mi) => (
+                        <span key={mi} className="flex items-center gap-1 rounded bg-zinc-800 px-2 py-0.5">
+                          {m.label} ({fmt(m.t)})
+                          <button onClick={() => removeMark(c.id, mi)} className="text-red-400 hover:text-red-300">✕</button>
+                        </span>
+                      ))}
+                      {!(c.marks || []).length && <span className="text-zinc-600">Keine</span>}
+                    </div>
+                  </div>
+                  <div className="text-xs">
+                    <span className="text-zinc-500">Zusätzlich starten (Chain):</span>
+                    <div className="mt-1 space-y-1">
+                      {(c.chain || []).map((l, li) => {
+                        const t = cues.find((x) => x.id === l.id);
+                        return (
+                          <div key={li} className="flex items-center gap-2">
+                            <span className="flex-1 truncate">{t ? t.title : "(gelöscht)"}</span>
+                            <input
+                              type="number"
+                              min="0"
+                              step="0.5"
+                              value={l.delay || 0}
+                              onChange={(e) => {
+                                const newChain = [...(c.chain || [])];
+                                newChain[li] = { ...newChain[li], delay: Math.max(0, parseFloat(e.target.value) || 0) };
+                                updateCue(c.id, { chain: newChain });
+                              }}
+                              className="w-16 rounded bg-zinc-950/60 px-1 py-0.5 text-xs"
+                            />
+                            <span className="text-zinc-500">s</span>
+                            <button
+                              onClick={() => updateCue(c.id, { chain: (c.chain || []).filter((_, i) => i !== li) })}
+                              className="text-red-400"
+                            >
+                              ✕
+                            </button>
+                          </div>
+                        );
+                      })}
+                      <select
+                        onChange={(e) => {
+                          if (!e.target.value) return;
+                          updateCue(c.id, { chain: [...(c.chain || []), { id: e.target.value, delay: 0 }] });
+                          e.target.value = "";
+                        }}
+                        className="mt-1 w-full rounded bg-zinc-950/60 px-2 py-1 text-xs"
+                      >
+                        <option value="">+ Cue hinzufügen</option>
+                        {cues.filter((x) => x.id !== c.id).map((x) => (
+                          <option key={x.id} value={x.id}>{x.title}</option>
+                        ))}
+                      </select>
+                    </div>
                   </div>
                   <textarea
                     value={c.note}
